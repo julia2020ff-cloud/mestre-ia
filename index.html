@@ -486,7 +486,19 @@
     if (m) return parseInt(m[1], 10) || 0;
     m = /"retry_after"\s*:\s*(\d+)/i.exec(msg);
     if (m) return parseInt(m[1], 10) || 0;
+    m = /retry in\s+(\d+(?:\.\d+)?)s/i.exec(msg);
+    if (m) return Math.ceil(parseFloat(m[1]) || 0);
     return 0;
+  }
+
+  function isLimitErr(err, msg) {
+    return !!err && (err.status === 402 || err.status === 429 ||
+      /FREE_LIMIT|rate.?limit|quota|RESOURCE_EXHAUSTED/i.test(msg || ""));
+  }
+
+  function isTransient(err, msg) {
+    if (err && (err.status === 500 || err.status === 502 || err.status === 503 || err.status === 504)) return true;
+    return /UNAVAILABLE|overloaded|high demand|temporar/i.test(msg || "");
   }
 
   function callOpenAI(messages) {
@@ -568,8 +580,8 @@
     });
   }
 
-  function pickGeminiModel(names) {
-    var best = null, bestScore = -1;
+  function rankGeminiModels(names) {
+    var out = [];
     for (var i = 0; i < (names || []).length; i++) {
       var raw = String(names[i] || "");
       var n = raw.toLowerCase();
@@ -582,9 +594,15 @@
       if (/lite/.test(n)) score -= 150;
       if (/pro/.test(n)) score -= 400;
       if (/preview|exp|thinking/.test(n)) score -= 40;
-      if (score > bestScore) { bestScore = score; best = raw; }
+      out.push({ name: raw, score: score });
     }
-    return best;
+    out.sort(function (a, b) { return b.score - a.score; });
+    return out;
+  }
+
+  function pickGeminiModel(names) {
+    var ranked = rankGeminiModels(names);
+    return ranked.length ? ranked[0].name : null;
   }
 
   function geminiListModels() {
@@ -609,6 +627,7 @@
   function requestBrain(messages) {
     if (CFG.provider === "gemini") {
       return callGemini(messages).catch(function (err) {
+        var msg = err && err.message ? err.message : "";
         if (err && err.status === 404 && !CFG.__gemFix) {
           return geminiListModels().then(function (names) {
             var pick = pickGeminiModel(names);
@@ -617,6 +636,34 @@
             CFG.model = pick;
             saveCfg();
             return callGemini(messages);
+          });
+        }
+        if (isTransient(err, msg) && !CFG.__gemTrying) {
+          var cur = CFG.model;
+          CFG.__gemTrying = true;
+          return geminiListModels().then(function (names) {
+            var ranked = rankGeminiModels(names);
+            if (!ranked.length) return Promise.reject(err);
+            var tries = 0;
+            var tryNext = function (i, lastErr) {
+              if (i >= ranked.length || tries >= 3) return Promise.reject(lastErr);
+              if (ranked[i].name === cur) return tryNext(i + 1, lastErr);
+              tries++;
+              var saved = CFG.model;
+              CFG.model = ranked[i].name;
+              return callGemini(messages).then(function (out) {
+                CFG.__gemTrying = false;
+                saveCfg();
+                return out;
+              }).catch(function (e2) {
+                CFG.model = saved;
+                return tryNext(i + 1, e2);
+              });
+            };
+            return tryNext(0, err);
+          }).catch(function (e3) {
+            CFG.__gemTrying = false;
+            throw e3;
           });
         }
         throw err;
@@ -700,7 +747,7 @@
       messages.push({ role: history[i].role, content: history[i].content });
     }
 
-    var attemptsLeft = 1;
+    var attemptsLeft = 2;
 
     function attempt() {
       requestBrain(messages).then(function (raw) {
@@ -719,21 +766,24 @@
         speak(fala);
       }).catch(function (err) {
         var msg = err && err.message ? err.message : String(err);
-        var isLimit = err && (err.status === 402 || err.status === 429 ||
-          /FREE_LIMIT|rate.?limit|quota/i.test(msg));
-        if (isLimit && attemptsLeft > 0) {
+        var limit = isLimitErr(err, msg);
+        var transient = !limit && isTransient(err, msg);
+        if ((limit || transient) && attemptsLeft > 0) {
           attemptsLeft--;
-          var wait = (err.retry ? err.retry : (CFG.provider === "pollinations" ? 46 : 10)) + 2;
-          var left = wait;
+          var wait;
+          if (limit) wait = (err.retry ? err.retry : (CFG.provider === "pollinations" ? 46 : 10)) + 2;
+          else wait = Math.max(3, Math.min(12, (err.retry ? err.retry : 4)));
+          var left = Math.ceil(wait);
+          var why = transient ? "modelo sobrecarregado" : "limite grátis atingido";
           if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
           ph = addMsg("bot", "__thinking__");
-          addSys("limite grátis atingido — tento de novo em " + left + "s", "");
+          addSys(why + " — tento de novo em " + left + "s", "");
           setState("busy", "aguardando " + left + "s…");
-          elLbl.textContent = "limite grátis: nova tentativa em " + left + "s";
+          elLbl.textContent = why + ": nova tentativa em " + left + "s";
           var tick = setInterval(function () {
             left--;
             if (left > 0) {
-              elLbl.textContent = "limite grátis: nova tentativa em " + left + "s";
+              elLbl.textContent = why + ": nova tentativa em " + left + "s";
               setState("busy", "aguardando " + left + "s…");
               return;
             }
