@@ -1,4 +1,732 @@
-<!doctype html>
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
 <meta charset="utf-8">
-<title>IA Mestre</title>
-<h1>IA Mestre online</h1>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0f">
+<title>IA MESTRE</title>
+<style>
+  :root {
+    --bg: #0b0b0f;
+    --bg2: #14141b;
+    --card: #1b1b24;
+    --line: #2a2a36;
+    --txt: #f2f2f5;
+    --dim: #8d8d9c;
+    --gold: #ffb300;
+    --gold2: #ffd166;
+    --red: #e53935;
+    --green: #43a047;
+    --blue: #4fc3f7;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(120% 80% at 50% 0%, #1a1420 0%, var(--bg) 55%);
+    color: var(--txt);
+    font-family: -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    display: flex; flex-direction: column;
+    overscroll-behavior: none;
+  }
+  header {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(11,11,15,.85);
+    backdrop-filter: blur(10px);
+    position: sticky; top: 0; z-index: 5;
+  }
+  .orb {
+    width: 38px; height: 38px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #ffe08a, var(--gold) 45%, #a86a00 100%);
+    box-shadow: 0 0 18px rgba(255,179,0,.45);
+    flex: none; display: grid; place-items: center;
+    font-size: 19px; color: #1a1200;
+  }
+  .ttl { flex: 1; min-width: 0; }
+  .ttl b { display: block; font-size: 15px; letter-spacing: 1.5px; }
+  .ttl span { display: block; font-size: 11px; color: var(--dim); margin-top: 2px; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--dim); margin-right: 5px; vertical-align: 1px; }
+  .dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.busy { background: var(--gold); box-shadow: 0 0 8px var(--gold); animation: pulse 1s infinite; }
+  .dot.err { background: var(--red); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .iconbtn {
+    width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--card); color: var(--txt); font-size: 18px; cursor: pointer;
+  }
+  .iconbtn:active { transform: scale(.94); }
+  #chat {
+    flex: 1; overflow-y: auto; padding: 14px 12px 8px;
+    display: flex; flex-direction: column; gap: 8px;
+    scroll-behavior: smooth;
+  }
+  .msg {
+    max-width: 86%; padding: 9px 12px; border-radius: 14px;
+    font-size: 14px; line-height: 1.45; word-wrap: break-word; white-space: pre-wrap;
+    animation: pop .16s ease-out;
+  }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } }
+  .msg.user {
+    align-self: flex-end;
+    background: linear-gradient(135deg, #4a3200, #2c1e00);
+    border: 1px solid #6b4a00; color: var(--gold2);
+    border-bottom-right-radius: 4px;
+  }
+  .msg.bot {
+    align-self: flex-start;
+    background: var(--card); border: 1px solid var(--line);
+    border-bottom-left-radius: 4px;
+  }
+  .msg.sys {
+    align-self: center; background: transparent; border: 1px dashed var(--line);
+    color: var(--dim); font-size: 11.5px; padding: 5px 10px; max-width: 94%;
+  }
+  .msg.sys.cmd { color: var(--blue); border-color: #23465c; }
+  .msg.err { align-self: center; color: #ff8a80; font-size: 12px; border: 1px solid #5c2523; background: #1f0f0f; padding: 6px 10px; border-radius: 10px; }
+  .thinking { display: inline-flex; gap: 4px; align-items: center; }
+  .thinking i { width: 6px; height: 6px; border-radius: 50%; background: var(--gold); animation: b 1s infinite; }
+  .thinking i:nth-child(2) { animation-delay: .15s; }
+  .thinking i:nth-child(3) { animation-delay: .3s; }
+  @keyframes b { 0%,80%,100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+  footer {
+    padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: rgba(11,11,15,.92);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .microw { display: flex; align-items: center; justify-content: center; gap: 14px; }
+  #mic {
+    width: 66px; height: 66px; border-radius: 50%; border: none; cursor: pointer;
+    background: radial-gradient(circle at 35% 28%, #ffe08a, var(--gold) 50%, #b06e00 100%);
+    color: #1a1200; font-size: 26px; box-shadow: 0 6px 22px rgba(255,179,0,.35);
+    display: grid; place-items: center; transition: transform .1s, box-shadow .2s;
+  }
+  #mic:active { transform: scale(.93); }
+  #mic.listening {
+    background: radial-gradient(circle at 35% 28%, #ff9a9a, var(--red) 55%, #7f1d1d 100%);
+    box-shadow: 0 0 0 0 rgba(229,57,53,.6); animation: ring 1.2s infinite;
+  }
+  @keyframes ring { 70% { box-shadow: 0 0 0 16px rgba(229,57,53,0); } 100% { box-shadow: 0 0 0 0 rgba(229,57,53,0); } }
+  #mic.busy { filter: saturate(.6); opacity: .8; }
+  .miclbl { font-size: 11px; color: var(--dim); text-align: center; min-height: 14px; }
+  .inputrow { display: flex; gap: 8px; }
+  #txt {
+    flex: 1; min-width: 0; background: var(--bg2); color: var(--txt);
+    border: 1px solid var(--line); border-radius: 13px;
+    padding: 11px 12px; font-size: 14px; outline: none;
+  }
+  #txt:focus { border-color: #6b4a00; }
+  #send {
+    width: 46px; border-radius: 13px; border: 1px solid #6b4a00;
+    background: #2c1e00; color: var(--gold2); font-size: 17px; cursor: pointer;
+  }
+  #send:active { transform: scale(.94); }
+  #gearwrap { position: fixed; inset: 0; z-index: 20; display: none; }
+  #gearwrap.open { display: block; }
+  .shade { position: absolute; inset: 0; background: rgba(0,0,0,.65); }
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; max-height: 86%;
+    overflow-y: auto; background: var(--bg2); border-top: 1px solid var(--line);
+    border-radius: 20px 20px 0 0; padding: 16px 16px calc(20px + env(safe-area-inset-bottom));
+    animation: up .2s ease-out;
+  }
+  @keyframes up { from { transform: translateY(40px); opacity: .4; } }
+  .sheet h2 { margin: 0 0 12px; font-size: 14px; letter-spacing: 1.4px; color: var(--gold); }
+  .row { margin-bottom: 12px; }
+  .row label { display: block; font-size: 11.5px; color: var(--dim); margin-bottom: 5px; }
+  .row input, .row select {
+    width: 100%; background: var(--bg); color: var(--txt); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px; font-size: 13.5px; outline: none;
+  }
+  .row input:focus { border-color: #6b4a00; }
+  .switch { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; }
+  .switch span { font-size: 13px; }
+  .switch small { display: block; color: var(--dim); font-size: 11px; margin-top: 2px; }
+  .tog { width: 46px; height: 26px; border-radius: 13px; background: #2a2a36; border: none; position: relative; cursor: pointer; flex: none; }
+  .tog::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #8d8d9c; transition: .15s; }
+  .tog.on { background: #4a3200; }
+  .tog.on::after { left: 23px; background: var(--gold); }
+  .actions { display: flex; gap: 8px; margin-top: 14px; }
+  .btn { flex: 1; border-radius: 12px; padding: 11px; font-size: 13px; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--txt); }
+  .btn.primary { background: linear-gradient(135deg, #5a3d00, #3a2700); border-color: #6b4a00; color: var(--gold2); }
+  .btn.danger { color: #ff8a80; border-color: #5c2523; }
+  .hint { font-size: 11px; color: var(--dim); line-height: 1.5; margin-top: 8px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="orb">✦</div>
+  <div class="ttl">
+    <b>IA MESTRE</b>
+    <span><i class="dot" id="dot"></i><span id="stat">iniciando…</span></span>
+  </div>
+  <button class="iconbtn" id="bGear" title="Ajustes">⚙</button>
+</header>
+
+<div id="chat"></div>
+
+<footer>
+  <div class="microw">
+    <button id="mic" aria-label="Falar">🎙</button>
+  </div>
+  <div class="miclbl" id="miclbl">toque no microfone e fale, mestre</div>
+  <div class="inputrow">
+    <input id="txt" type="text" placeholder="ou escreva aqui, mestre…" autocomplete="off" enterkeyhint="send">
+    <button id="send" aria-label="Enviar">➤</button>
+  </div>
+</footer>
+
+<div id="gearwrap">
+  <div class="shade" id="shade"></div>
+  <div class="sheet">
+    <h2>AJUSTES DA IA</h2>
+    <div class="row">
+      <label>Endpoint (OpenAI-compatible)</label>
+      <input id="cEndpoint" type="url">
+    </div>
+    <div class="row">
+      <label>Modelo</label>
+      <input id="cModel" type="text" placeholder="openai-fast">
+    </div>
+    <div class="row">
+      <label>API Key (opcional — deixe vazio na Pollinations)</label>
+      <input id="cKey" type="password" placeholder="sk-...">
+    </div>
+    <div class="row">
+      <label>Voz (nome exato, opcional)</label>
+      <input id="cVoice" type="text" placeholder="ex.: Google português do Brasil">
+    </div>
+    <div class="row">
+      <label>Velocidade da fala: <b id="lblRate">1.05</b></label>
+      <input id="cRate" type="range" min="0.6" max="1.6" step="0.05">
+    </div>
+    <div class="row">
+      <label>Tom da fala (agudo = mais feminina): <b id="lblPitch">1.35</b></label>
+      <input id="cPitch" type="range" min="0.8" max="2.0" step="0.05">
+    </div>
+    <div class="switch">
+      <span>Escuta contínua<small>depois que ela responde, o mic reabre sozinho</small></span>
+      <button class="tog" id="tCont"></button>
+    </div>
+    <div class="switch">
+      <span>Falar respostas<small>desligue para texto puro</small></span>
+      <button class="tog on" id="tSpeak"></button>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="bSave">SALVAR</button>
+      <button class="btn danger" id="bClear">APAGAR HISTÓRICO</button>
+    </div>
+    <div class="hint">
+      Padrão: Pollinations (grátis, sem chave). Para trocar pelo GitHub Models use
+      <b>https://models.inference.ai.azure.com/chat/completions</b> com seu token e modelo <b>gpt-4o-mini</b>.
+      No APK SANTIX a voz e o microfone são nativos; no Chrome usa a Web Speech API.
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var BRIDGE = (typeof window.SantixMestre === "object" && window.SantixMestre) ? window.SantixMestre : null;
+  var STORE_CFG = "mestre_cfg_v1";
+  var STORE_HIST = "mestre_hist_v1";
+
+  var CFG = {
+    endpoint: "https://text.pollinations.ai/openai",
+    model: "openai-fast",
+    apiKey: "",
+    voice: "",
+    rate: 1.05,
+    pitch: 1.35,
+    continuous: false,
+    speakOn: true
+  };
+
+  var SYSTEM = [
+    "Você é a IA MESTRE, a assistente de voz feminina do painel SANTIX do app Hago.",
+    "Você chama o usuário sempre de \"mestre\" (nunca de senhor, você, usuário).",
+    "Fale em português do Brasil, com tom confiante, leal, levemente provocante, frases curtas (1 a 2 frases) porque sua fala será lida em voz alta.",
+    "Responda SOMENTE com um JSON válido, sem markdown, sem crases, no formato exato:",
+    "{\"fala\":\"texto curto para falar\",\"cmd\":[\"comando1\",\"comando2\"]}",
+    "Use \"cmd\":[] quando não houver comando de painel.",
+    "Comandos permitidos (envie só os que o mestre pedir, nunca invente além disso):",
+    "krost_on, krost_off (voz KROST), ghost_on, ghost_off (fala fantasma), reset (resetar efeitos),",
+    "estouro_natal, voz_limpa, ultra_limpa, speed, supremo, ultra, bizarra (presets de voz),",
+    "mute_on, mute_off (mudo do painel), monitor_on, monitor_off (monitorar voz),",
+    "gain_up, gain_down, gain_set:NN (ganho do mic de -24 a 180 dB),",
+    "tab_0 a tab_5 (trocar de aba do painel SANTIX), status (pedir estado), close (fechar painel).",
+    "Exemplos: {\"fala\":\"Ligando o KROST, mestre.\",\"cmd\":[\"krost_on\"]} ou {\"fala\":\"Pronta, mestre.\",\"cmd\":[]}",
+    "Se o mestre perguntar algo geral, responda normalmente no campo fala e deixe cmd vazio.",
+    "Nunca diga que é uma IA, modelo ou assistente virtual; você é a IA MESTRE do SANTIX."
+  ].join("\n");
+
+  var WHITELIST = [
+    /^krost_(on|off)$/, /^ghost_(on|off)$/, /^reset$/, /^estouro_natal$/,
+    /^voz_limpa$/, /^ultra_limpa$/, /^speed$/, /^supremo$/, /^ultra$/, /^bizarra$/,
+    /^mute_(on|off)$/, /^monitor_(on|off)$/, /^gain_(up|down)$/, /^gain_set:[0-9]{1,3}$/,
+    /^tab_[0-5]$/, /^status$/, /^close$/
+  ];
+
+  var elChat = document.getElementById("chat");
+  var elTxt = document.getElementById("txt");
+  var elMic = document.getElementById("mic");
+  var elSend = document.getElementById("send");
+  var elStat = document.getElementById("stat");
+  var elDot = document.getElementById("dot");
+  var elLbl = document.getElementById("miclbl");
+
+  var listening = false;
+  var busy = false;
+  var history = [];
+  var recog = null;
+  var voices = [];
+
+  // ---------------------------------------------------------------- storage
+  function loadCfg() {
+    try {
+      var raw = localStorage.getItem(STORE_CFG);
+      if (raw) {
+        var o = JSON.parse(raw);
+        for (var k in CFG) if (Object.prototype.hasOwnProperty.call(o, k)) CFG[k] = o[k];
+      }
+    } catch (e) {}
+  }
+  function saveCfg() {
+    try { localStorage.setItem(STORE_CFG, JSON.stringify(CFG)); } catch (e) {}
+  }
+  function loadHist() {
+    try {
+      var raw = localStorage.getItem(STORE_HIST);
+      if (raw) history = JSON.parse(raw) || [];
+      if (!Array.isArray(history)) history = [];
+      history = history.slice(-40);
+    } catch (e) { history = []; }
+  }
+  function saveHist() {
+    try { localStorage.setItem(STORE_HIST, JSON.stringify(history.slice(-40))); } catch (e) {}
+  }
+
+  // ---------------------------------------------------------------- ui
+  function setState(state, label) {
+    elDot.className = "dot";
+    if (state) elDot.classList.add(state);
+    elStat.textContent = label || "pronta";
+  }
+  function scrollDown() {
+    elChat.scrollTop = elChat.scrollHeight;
+  }
+  function addMsg(role, text, cls) {
+    var d = document.createElement("div");
+    d.className = "msg " + (cls || role);
+    if (role === "bot" && text === "__thinking__") {
+      d.innerHTML = '<span class="thinking"><i></i><i></i><i></i></span>';
+    } else {
+      d.textContent = text;
+    }
+    elChat.appendChild(d);
+    scrollDown();
+    return d;
+  }
+  function addSys(text, cls) { return addMsg("sys", text, "sys " + (cls || "")); }
+
+  // ---------------------------------------------------------------- speech out
+  function pickVoice() {
+    if (!window.speechSynthesis) return null;
+    if (!voices.length) {
+      try { voices = window.speechSynthesis.getVoices() || []; } catch (e) { voices = []; }
+    }
+    if (!voices.length) return null;
+    if (CFG.voice) {
+      for (var i = 0; i < voices.length; i++) {
+        if (voices[i].name === CFG.voice) return voices[i];
+      }
+    }
+    var prefer = ["luciana", "francisca", "maria", "google português", "portuguese", "português", "brasil", "female", "feminino"];
+    for (var p = 0; p < prefer.length; p++) {
+      for (var j = 0; j < voices.length; j++) {
+        var n = (voices[j].name || "").toLowerCase();
+        if (n.indexOf(prefer[p]) >= 0 && (voices[j].lang || "").toLowerCase().indexOf("pt") >= 0) return voices[j];
+      }
+    }
+    for (var k = 0; k < voices.length; k++) {
+      if ((voices[k].lang || "").toLowerCase().indexOf("pt") === 0) return voices[k];
+    }
+    return null;
+  }
+
+  function speak(text) {
+    if (!text || !CFG.speakOn) { afterSpeak(); return; }
+    if (BRIDGE && typeof BRIDGE.say === "function") {
+      try { BRIDGE.say(String(text)); return; } catch (e) {}
+    }
+    if (!window.speechSynthesis) { afterSpeak(); return; }
+    try {
+      window.speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(String(text));
+      u.lang = "pt-BR";
+      u.rate = Number(CFG.rate) || 1.05;
+      u.pitch = Number(CFG.pitch) || 1.35;
+      var v = pickVoice();
+      if (v) u.voice = v;
+      u.onend = afterSpeak;
+      u.onerror = afterSpeak;
+      window.speechSynthesis.speak(u);
+    } catch (e) { afterSpeak(); }
+  }
+
+  function stopSpeak() {
+    if (BRIDGE && typeof BRIDGE.stopSay === "function") {
+      try { BRIDGE.stopSay(); } catch (e) {}
+    }
+    if (window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (e) {}
+    }
+  }
+
+  function afterSpeak() {
+    if (busy) return;
+    setState("on", "pronta");
+    if (CFG.continuous && !listening) {
+      setTimeout(function () { startListen(); }, 250);
+    }
+  }
+
+  // ---------------------------------------------------------------- speech in
+  function startListen() {
+    if (busy) return;
+    if (listening) { stopListen(); return; }
+    if (BRIDGE && typeof BRIDGE.listen === "function") {
+      try {
+        BRIDGE.listen();
+        listening = true;
+        elMic.classList.add("listening");
+        elLbl.textContent = "ouvindo, mestre…";
+        setState("busy", "ouvindo…");
+        return;
+      } catch (e) {}
+    }
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      addSys("voz não disponível aqui — use o APK SANTIX ou o Chrome", "");
+      return;
+    }
+    try {
+      stopSpeak();
+      recog = new SR();
+      recog.lang = "pt-BR";
+      recog.interimResults = false;
+      recog.maxAlternatives = 1;
+      recog.continuous = false;
+      recog.onstart = function () {
+        listening = true;
+        elMic.classList.add("listening");
+        elLbl.textContent = "ouvindo, mestre…";
+        setState("busy", "ouvindo…");
+      };
+      recog.onresult = function (ev) {
+        var t = ev.results[0][0].transcript || "";
+        if (t) onHeard(t);
+      };
+      recog.onerror = function (ev) {
+        var err = ev && ev.error ? ev.error : "erro";
+        stopListen();
+        if (err === "no-speech" || err === "aborted") return;
+        addSys("microfone: " + err, "err");
+        setState("err", "mic bloqueado");
+      };
+      recog.onend = function () { stopListen(); };
+      recog.start();
+    } catch (e) {
+      addSys("não consegui abrir o microfone: " + e.message, "err");
+      stopListen();
+    }
+  }
+
+  function stopListen() {
+    listening = false;
+    elMic.classList.remove("listening");
+    elLbl.textContent = "toque no microfone e fale, mestre";
+    if (recog) {
+      try { recog.stop(); } catch (e) {}
+      recog = null;
+    }
+    if (BRIDGE && typeof BRIDGE.stopListen === "function") {
+      try { BRIDGE.stopListen(); } catch (e) {}
+    }
+    if (!busy) setState("on", "pronta");
+  }
+
+  // ---------------------------------------------------------------- brain
+  function sendToBrain(payload) {
+    var headers = { "Content-Type": "application/json" };
+    if (CFG.apiKey) headers["Authorization"] = "Bearer " + CFG.apiKey;
+    var body = {
+      model: CFG.model || "openai-fast",
+      messages: payload,
+      temperature: 0.7
+    };
+    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 45000);
+    var opt = { method: "POST", headers: headers, body: JSON.stringify(body) };
+    if (ctrl) opt.signal = ctrl.signal;
+    return fetch(CFG.endpoint, opt).then(function (r) {
+      clearTimeout(timer);
+      if (!r.ok) {
+        return r.text().then(function (t) {
+          throw new Error("HTTP " + r.status + (t ? " — " + t.slice(0, 160) : ""));
+        });
+      }
+      return r.json();
+    }).then(function (data) {
+      var content = "";
+      try {
+        content = data.choices[0].message.content;
+        if (Array.isArray(content)) {
+          content = content.map(function (c) { return c.text || ""; }).join("");
+        }
+      } catch (e) {
+        content = typeof data === "string" ? data : JSON.stringify(data);
+      }
+      return String(content || "");
+    });
+  }
+
+  function parseReply(raw) {
+    var out = { fala: "", cmd: [] };
+    var s = String(raw || "").trim();
+    s = s.replace(/^```[a-zA-Z0-9_-]*\s*/, "").replace(/```$/,"").trim();
+    var a = s.indexOf("{");
+    var b = s.lastIndexOf("}");
+    if (a >= 0 && b > a) {
+      var candidate = s.slice(a, b + 1);
+      try {
+        var o = JSON.parse(candidate);
+        if (o && typeof o === "object") {
+          if (typeof o.fala === "string") out.fala = o.fala.trim();
+          if (Array.isArray(o.cmd)) {
+            out.cmd = o.cmd.filter(function (c) { return typeof c === "string"; });
+          } else if (typeof o.cmd === "string" && o.cmd.trim()) {
+            out.cmd = [o.cmd.trim()];
+          }
+          if (out.fala || out.cmd.length) return out;
+        }
+      } catch (e) {}
+    }
+    out.fala = s;
+    return out;
+  }
+
+  function allowed(cmd) {
+    for (var i = 0; i < WHITELIST.length; i++) if (WHITELIST[i].test(cmd)) return true;
+    return false;
+  }
+
+  function runCmd(cmd) {
+    var c = String(cmd).trim();
+    if (!allowed(c)) {
+      addSys("comando fora do painel: " + c, "err");
+      return;
+    }
+    if (BRIDGE && typeof BRIDGE.exec === "function") {
+      try {
+        var res = BRIDGE.exec(c);
+        addSys("⚙ " + c + (res ? " → " + res : ""), "cmd");
+      } catch (e) {
+        addSys("⚙ " + c + " falhou: " + e.message, "err");
+      }
+      return;
+    }
+    // modo navegador: só registra e confirma por voz
+    addSys("⚙ " + c + " (painel só no APK SANTIX)", "cmd");
+  }
+
+  function onHeard(text) {
+    var t = String(text || "").trim();
+    stopListen();
+    if (!t) return;
+    elTxt.value = "";
+    handleUser(t);
+  }
+
+  function handleUser(text) {
+    if (busy) { addSys("calma, mestre — ainda estou respondendo", ""); return; }
+    stopSpeak();
+    addMsg("user", text);
+    history.push({ role: "user", content: text });
+    history = history.slice(-24);
+    saveHist();
+
+    busy = true;
+    elMic.classList.add("busy");
+    setState("busy", "pensando…");
+    var ph = addMsg("bot", "__thinking__");
+
+    var messages = [{ role: "system", content: SYSTEM }];
+    for (var i = 0; i < history.length; i++) {
+      messages.push({ role: history[i].role, content: history[i].content });
+    }
+
+    sendToBrain(messages).then(function (raw) {
+      if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
+      busy = false;
+      elMic.classList.remove("busy");
+      var rep = parseReply(raw);
+      var fala = rep.fala || "Pronta, mestre.";
+      addMsg("bot", fala);
+      history.push({ role: "assistant", content: JSON.stringify({ fala: fala, cmd: rep.cmd }) });
+      history = history.slice(-24);
+      saveHist();
+      for (var c = 0; c < rep.cmd.length; c++) runCmd(rep.cmd[c]);
+      setState("on", "pronta");
+      speak(fala);
+    }).catch(function (err) {
+      if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
+      busy = false;
+      elMic.classList.remove("busy");
+      setState("err", "sem resposta");
+      addSys("falha no cérebro: " + (err && err.message ? err.message : err), "err");
+      elLbl.textContent = "toque no microfone e fale, mestre";
+    });
+  }
+
+  // ---------------------------------------------------------------- bridge hooks
+  window.__mestre = {
+    onHeard: function (text) {
+      onHeard(text);
+    },
+    onSpeakEnd: function () {
+      afterSpeak();
+    },
+    onState: function (state, label) {
+      if (state === "listening") {
+        listening = true;
+        elMic.classList.add("listening");
+        elLbl.textContent = "ouvindo, mestre…";
+        setState("busy", "ouvindo…");
+      } else if (state === "idle") {
+        listening = false;
+        elMic.classList.remove("listening");
+        elLbl.textContent = "toque no microfone e fale, mestre";
+        if (!busy) setState("on", "pronta");
+      } else if (state === "err") {
+        addSys(label || "erro de voz", "err");
+      }
+    },
+    onError: function (msg) {
+      addSys(msg || "erro", "err");
+    },
+    execResult: function (cmd, res) {
+      addSys("⚙ " + cmd + (res ? " → " + res : ""), "cmd");
+    }
+  };
+
+  // ---------------------------------------------------------------- settings ui
+  function openGear(open) {
+    document.getElementById("gearwrap").classList.toggle("open", !!open);
+    if (open) fillGear();
+  }
+  function tog(el, on) { el.classList.toggle("on", !!on); }
+  function fillGear() {
+    document.getElementById("cEndpoint").value = CFG.endpoint;
+    document.getElementById("cModel").value = CFG.model;
+    document.getElementById("cKey").value = CFG.apiKey || "";
+    document.getElementById("cVoice").value = CFG.voice || "";
+    document.getElementById("cRate").value = CFG.rate;
+    document.getElementById("cPitch").value = CFG.pitch;
+    document.getElementById("lblRate").textContent = Number(CFG.rate).toFixed(2);
+    document.getElementById("lblPitch").textContent = Number(CFG.pitch).toFixed(2);
+    tog(document.getElementById("tCont"), CFG.continuous);
+    tog(document.getElementById("tSpeak"), CFG.speakOn);
+  }
+  function readGear() {
+    CFG.endpoint = document.getElementById("cEndpoint").value.trim() || "https://text.pollinations.ai/openai";
+    CFG.model = document.getElementById("cModel").value.trim() || "openai-fast";
+    CFG.apiKey = document.getElementById("cKey").value.trim();
+    CFG.voice = document.getElementById("cVoice").value.trim();
+    CFG.rate = parseFloat(document.getElementById("cRate").value) || 1.05;
+    CFG.pitch = parseFloat(document.getElementById("cPitch").value) || 1.35;
+  }
+
+  // ---------------------------------------------------------------- wiring
+  elMic.addEventListener("click", function () { startListen(); });
+  elSend.addEventListener("click", function () {
+    var t = elTxt.value.trim();
+    if (!t) return;
+    elTxt.value = "";
+    handleUser(t);
+  });
+  elTxt.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      elSend.click();
+    }
+  });
+  document.getElementById("bGear").addEventListener("click", function () { openGear(true); });
+  document.getElementById("shade").addEventListener("click", function () { openGear(false); });
+  document.getElementById("cRate").addEventListener("input", function () {
+    document.getElementById("lblRate").textContent = parseFloat(this.value).toFixed(2);
+  });
+  document.getElementById("cPitch").addEventListener("input", function () {
+    document.getElementById("lblPitch").textContent = parseFloat(this.value).toFixed(2);
+  });
+  document.getElementById("tCont").addEventListener("click", function () {
+    var on = !this.classList.contains("on");
+    tog(this, on);
+  });
+  document.getElementById("tSpeak").addEventListener("click", function () {
+    var on = !this.classList.contains("on");
+    tog(this, on);
+    if (!on) stopSpeak();
+  });
+  document.getElementById("bSave").addEventListener("click", function () {
+    readGear();
+    CFG.continuous = document.getElementById("tCont").classList.contains("on");
+    CFG.speakOn = document.getElementById("tSpeak").classList.contains("on");
+    saveCfg();
+    openGear(false);
+    addSys("ajustes salvos", "cmd");
+  });
+  document.getElementById("bClear").addEventListener("click", function () {
+    history = [];
+    saveHist();
+    elChat.innerHTML = "";
+    addMsg("bot", "Histórico limpo. Pronta, mestre.");
+    openGear(false);
+  });
+
+  if (window.speechSynthesis) {
+    try {
+      window.speechSynthesis.onvoiceschanged = function () {
+        voices = window.speechSynthesis.getVoices() || [];
+      };
+      voices = window.speechSynthesis.getVoices() || [];
+    } catch (e) {}
+  }
+
+  // ---------------------------------------------------------------- boot
+  loadCfg();
+  loadHist();
+  if (BRIDGE) {
+    setState("on", "pronta — modo APK");
+  } else {
+    setState("on", "pronta — modo navegador");
+  }
+  addMsg("bot", "IA Mestre online. Estou pronta, mestre.");
+  if (history.length) {
+    var last = history[history.length - 1];
+    // não repete o histórico visual; só mantém o contexto para o cérebro
+    if (last && last.role) addSys("contexto anterior lembrado (" + history.length + " mensagens)", "");
+  }
+  try {
+    if (BRIDGE && typeof BRIDGE.status === "function") {
+      var st = BRIDGE.status();
+      if (st) addSys("painel: " + st, "cmd");
+    }
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>
