@@ -183,7 +183,16 @@
   <div class="sheet">
     <h2>AJUSTES DA IA</h2>
     <div class="row">
-      <label>Endpoint (OpenAI-compatible)</label>
+      <label>Provedor</label>
+      <select id="cProvider">
+        <option value="pollinations">Pollinations — grátis, 1 resposta a cada 45 s</option>
+        <option value="gemini">Google Gemini — chave grátis, sem espera</option>
+        <option value="openrouter">OpenRouter — chave grátis</option>
+        <option value="custom">Outro (OpenAI-compatible)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Endpoint (OpenAI-compatible — ignorado no Gemini)</label>
       <input id="cEndpoint" type="url">
     </div>
     <div class="row">
@@ -191,8 +200,8 @@
       <input id="cModel" type="text" placeholder="openai-fast">
     </div>
     <div class="row">
-      <label>API Key (opcional — deixe vazio na Pollinations)</label>
-      <input id="cKey" type="password" placeholder="sk-...">
+      <label>API Key (obrigatória no Gemini/OpenRouter; vazia na Pollinations)</label>
+      <input id="cKey" type="password" placeholder="sk-... / AIza...">
     </div>
     <div class="row">
       <label>Voz (nome exato, opcional)</label>
@@ -219,9 +228,9 @@
       <button class="btn danger" id="bClear">APAGAR HISTÓRICO</button>
     </div>
     <div class="hint">
-      Padrão: Pollinations (grátis, sem chave). Para trocar pelo GitHub Models use
-      <b>https://models.inference.ai.azure.com/chat/completions</b> com seu token e modelo <b>gpt-4o-mini</b>.
-      No APK SANTIX a voz e o microfone são nativos; no Chrome usa a Web Speech API.
+      Padrão: Pollinations (grátis, sem chave; limite de 1 resposta a cada 45 s — a página
+      espera e tenta de novo sozinha). Para respostas na hora, pegue uma chave grátis em
+      <b>aistudio.google.com/apikey</b>, escolha <b>Google Gemini</b> e cole a chave no campo acima.
     </div>
   </div>
 </div>
@@ -235,6 +244,7 @@
   var STORE_HIST = "mestre_hist_v1";
 
   var CFG = {
+    provider: "pollinations",
     endpoint: "https://text.pollinations.ai/openai",
     model: "openai-fast",
     apiKey: "",
@@ -243,6 +253,13 @@
     pitch: 1.35,
     continuous: false,
     speakOn: true
+  };
+
+  var PROVIDERS = {
+    pollinations: { endpoint: "https://text.pollinations.ai/openai", model: "openai-fast" },
+    gemini: { endpoint: "https://generativelanguage.googleapis.com/", model: "gemini-2.0-flash" },
+    openrouter: { endpoint: "https://openrouter.ai/api/v1/chat/completions", model: "deepseek/deepseek-chat-v3-0324:free" },
+    custom: { endpoint: "https://text.pollinations.ai/openai", model: "openai-fast" }
   };
 
   var SYSTEM = [
@@ -460,38 +477,97 @@
   }
 
   // ---------------------------------------------------------------- brain
-  function sendToBrain(payload) {
+  function parseRetrySecs(msg) {
+    if (!msg) return 0;
+    var m = /retry after\s+(\d+)\s*s/i.exec(msg);
+    if (m) return parseInt(m[1], 10) || 0;
+    m = /"retry_after"\s*:\s*(\d+)/i.exec(msg);
+    if (m) return parseInt(m[1], 10) || 0;
+    return 0;
+  }
+
+  function callOpenAI(messages) {
     var headers = { "Content-Type": "application/json" };
     if (CFG.apiKey) headers["Authorization"] = "Bearer " + CFG.apiKey;
+    if (CFG.provider === "openrouter") {
+      headers["HTTP-Referer"] = location.origin || "https://julia2020ff-cloud.github.io";
+      headers["X-Title"] = "IA Mestre";
+    }
     var body = {
       model: CFG.model || "openai-fast",
-      messages: payload,
+      messages: messages,
       temperature: 0.7
     };
     var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 45000);
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 60000);
     var opt = { method: "POST", headers: headers, body: JSON.stringify(body) };
     if (ctrl) opt.signal = ctrl.signal;
     return fetch(CFG.endpoint, opt).then(function (r) {
       clearTimeout(timer);
-      if (!r.ok) {
-        return r.text().then(function (t) {
-          throw new Error("HTTP " + r.status + (t ? " — " + t.slice(0, 160) : ""));
-        });
-      }
-      return r.json();
-    }).then(function (data) {
-      var content = "";
-      try {
-        content = data.choices[0].message.content;
-        if (Array.isArray(content)) {
-          content = content.map(function (c) { return c.text || ""; }).join("");
+      return r.text().then(function (t) {
+        if (!r.ok) {
+          var e = new Error("HTTP " + r.status + (t ? " — " + t.slice(0, 220) : ""));
+          e.status = r.status;
+          e.retry = parseRetrySecs(t);
+          throw e;
         }
-      } catch (e) {
-        content = typeof data === "string" ? data : JSON.stringify(data);
-      }
-      return String(content || "");
+        var data;
+        try { data = JSON.parse(t); } catch (x) { return String(t || ""); }
+        var content = "";
+        try {
+          content = data.choices[0].message.content;
+          if (Array.isArray(content)) {
+            content = content.map(function (c) { return c.text || ""; }).join("");
+          }
+        } catch (x) {
+          content = typeof data === "string" ? data : JSON.stringify(data);
+        }
+        return String(content || "");
+      });
     });
+  }
+
+  function callGemini(messages) {
+    var sys = "", contents = [];
+    for (var i = 0; i < messages.length; i++) {
+      var m = messages[i];
+      if (m.role === "system") { sys += (sys ? "\n" : "") + m.content; continue; }
+      contents.push({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.content }]
+      });
+    }
+    var url = "https://generativelanguage.googleapis.com/v1beta/models/" +
+      encodeURIComponent(CFG.model || "gemini-2.0-flash") +
+      ":generateContent?key=" + encodeURIComponent(CFG.apiKey || "");
+    var body = { contents: contents, generationConfig: { temperature: 0.7 } };
+    if (sys) body.systemInstruction = { parts: [{ text: sys }] };
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        if (!r.ok) {
+          var e = new Error("HTTP " + r.status + (t ? " — " + t.slice(0, 220) : ""));
+          e.status = r.status;
+          e.retry = parseRetrySecs(t);
+          throw e;
+        }
+        var data;
+        try { data = JSON.parse(t); } catch (x) { return String(t || ""); }
+        var parts = data.candidates && data.candidates[0] &&
+          data.candidates[0].content && data.candidates[0].content.parts;
+        var out = "";
+        if (parts) for (var k = 0; k < parts.length; k++) if (parts[k].text) out += parts[k].text;
+        return out;
+      });
+    });
+  }
+
+  function requestBrain(messages) {
+    if (CFG.provider === "gemini") return callGemini(messages);
+    return callOpenAI(messages);
   }
 
   function parseReply(raw) {
@@ -569,27 +645,60 @@
       messages.push({ role: history[i].role, content: history[i].content });
     }
 
-    sendToBrain(messages).then(function (raw) {
-      if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
-      busy = false;
-      elMic.classList.remove("busy");
-      var rep = parseReply(raw);
-      var fala = rep.fala || "Pronta, mestre.";
-      addMsg("bot", fala);
-      history.push({ role: "assistant", content: JSON.stringify({ fala: fala, cmd: rep.cmd }) });
-      history = history.slice(-24);
-      saveHist();
-      for (var c = 0; c < rep.cmd.length; c++) runCmd(rep.cmd[c]);
-      setState("on", "pronta");
-      speak(fala);
-    }).catch(function (err) {
-      if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
-      busy = false;
-      elMic.classList.remove("busy");
-      setState("err", "sem resposta");
-      addSys("falha no cérebro: " + (err && err.message ? err.message : err), "err");
-      elLbl.textContent = "toque no microfone e fale, mestre";
-    });
+    var attemptsLeft = 1;
+
+    function attempt() {
+      requestBrain(messages).then(function (raw) {
+        if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
+        busy = false;
+        elMic.classList.remove("busy");
+        var rep = parseReply(raw);
+        var fala = rep.fala || "Pronta, mestre.";
+        addMsg("bot", fala);
+        history.push({ role: "assistant", content: JSON.stringify({ fala: fala, cmd: rep.cmd }) });
+        history = history.slice(-24);
+        saveHist();
+        for (var c = 0; c < rep.cmd.length; c++) runCmd(rep.cmd[c]);
+        elLbl.textContent = "toque no microfone e fale, mestre";
+        setState("on", "pronta");
+        speak(fala);
+      }).catch(function (err) {
+        var msg = err && err.message ? err.message : String(err);
+        var isLimit = err && (err.status === 402 || err.status === 429 ||
+          /FREE_LIMIT|rate.?limit|quota/i.test(msg));
+        if (isLimit && attemptsLeft > 0) {
+          attemptsLeft--;
+          var wait = (err.retry ? err.retry : (CFG.provider === "pollinations" ? 46 : 10)) + 2;
+          var left = wait;
+          if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
+          ph = addMsg("bot", "__thinking__");
+          addSys("limite grátis atingido — tento de novo em " + left + "s", "");
+          setState("busy", "aguardando " + left + "s…");
+          elLbl.textContent = "limite grátis: nova tentativa em " + left + "s";
+          var tick = setInterval(function () {
+            left--;
+            if (left > 0) {
+              elLbl.textContent = "limite grátis: nova tentativa em " + left + "s";
+              setState("busy", "aguardando " + left + "s…");
+              return;
+            }
+            clearInterval(tick);
+            elLbl.textContent = "toque no microfone e fale, mestre";
+            setState("busy", "pensando…");
+            attempt();
+          }, 1000);
+          return;
+        }
+        if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
+        busy = false;
+        elMic.classList.remove("busy");
+        elLbl.textContent = "toque no microfone e fale, mestre";
+        setState("err", "sem resposta");
+        addSys("falha no cérebro: " + msg, "err");
+      });
+    }
+
+    attempt();
   }
 
   // ---------------------------------------------------------------- bridge hooks
@@ -630,6 +739,7 @@
   }
   function tog(el, on) { el.classList.toggle("on", !!on); }
   function fillGear() {
+    document.getElementById("cProvider").value = CFG.provider || "pollinations";
     document.getElementById("cEndpoint").value = CFG.endpoint;
     document.getElementById("cModel").value = CFG.model;
     document.getElementById("cKey").value = CFG.apiKey || "";
@@ -642,6 +752,7 @@
     tog(document.getElementById("tSpeak"), CFG.speakOn);
   }
   function readGear() {
+    CFG.provider = document.getElementById("cProvider").value || "pollinations";
     CFG.endpoint = document.getElementById("cEndpoint").value.trim() || "https://text.pollinations.ai/openai";
     CFG.model = document.getElementById("cModel").value.trim() || "openai-fast";
     CFG.apiKey = document.getElementById("cKey").value.trim();
@@ -665,6 +776,14 @@
     }
   });
   document.getElementById("bGear").addEventListener("click", function () { openGear(true); });
+  document.getElementById("cProvider").addEventListener("change", function () {
+    var p = PROVIDERS[this.value];
+    if (!p) return;
+    if (this.value !== "custom") {
+      document.getElementById("cEndpoint").value = p.endpoint;
+      document.getElementById("cModel").value = p.model;
+    }
+  });
   document.getElementById("shade").addEventListener("click", function () { openGear(false); });
   document.getElementById("cRate").addEventListener("input", function () {
     document.getElementById("lblRate").textContent = parseFloat(this.value).toFixed(2);
