@@ -257,7 +257,7 @@
 
   var PROVIDERS = {
     pollinations: { endpoint: "https://text.pollinations.ai/openai", model: "openai-fast" },
-    gemini: { endpoint: "https://generativelanguage.googleapis.com/", model: "gemini-2.0-flash" },
+    gemini: { endpoint: "https://generativelanguage.googleapis.com/", model: "gemini-3.8-flash" },
     openrouter: { endpoint: "https://openrouter.ai/api/v1/chat/completions", model: "deepseek/deepseek-chat-v3-0324:free" },
     custom: { endpoint: "https://text.pollinations.ai/openai", model: "openai-fast" }
   };
@@ -308,6 +308,9 @@
       if (raw) {
         var o = JSON.parse(raw);
         for (var k in CFG) if (Object.prototype.hasOwnProperty.call(o, k)) CFG[k] = o[k];
+        if (CFG.provider === "gemini" && (!CFG.model || CFG.model === "gemini-2.0-flash")) {
+          CFG.model = "gemini-3.8-flash";
+        }
       }
     } catch (e) {}
   }
@@ -538,7 +541,7 @@
       });
     }
     var url = "https://generativelanguage.googleapis.com/v1beta/models/" +
-      encodeURIComponent(CFG.model || "gemini-2.0-flash") +
+      encodeURIComponent(CFG.model || "gemini-3.8-flash") +
       ":generateContent?key=" + encodeURIComponent(CFG.apiKey || "");
     var body = { contents: contents, generationConfig: { temperature: 0.7 } };
     if (sys) body.systemInstruction = { parts: [{ text: sys }] };
@@ -565,8 +568,60 @@
     });
   }
 
+  function pickGeminiModel(names) {
+    var best = null, bestScore = -1;
+    for (var i = 0; i < (names || []).length; i++) {
+      var raw = String(names[i] || "");
+      var n = raw.toLowerCase();
+      if (!/^gemini/.test(n)) continue;
+      if (/embedding|image|tts|audio|live|robotics|veo|imagen|native/.test(n)) continue;
+      var m = /^gemini-(\d+(?:\.\d+)?)/.exec(n);
+      var ver = m ? parseFloat(m[1]) : 0;
+      var score = ver * 10;
+      if (/flash/.test(n)) score += 1000;
+      if (/lite/.test(n)) score -= 150;
+      if (/pro/.test(n)) score -= 400;
+      if (/preview|exp|thinking/.test(n)) score -= 40;
+      if (score > bestScore) { bestScore = score; best = raw; }
+    }
+    return best;
+  }
+
+  function geminiListModels() {
+    var url = "https://generativelanguage.googleapis.com/v1beta/models?key=" +
+      encodeURIComponent(CFG.apiKey || "");
+    return fetch(url).then(function (r) {
+      return r.json();
+    }).then(function (d) {
+      var out = [];
+      var list = (d && d.models) || [];
+      for (var i = 0; i < list.length; i++) {
+        var mm = list[i];
+        if (!mm || !mm.name) continue;
+        var sup = mm.supportedGenerationMethods || mm.supportedActions || [];
+        if (sup.length && sup.indexOf("generateContent") < 0) continue;
+        out.push(String(mm.name).replace(/^models\//, ""));
+      }
+      return out;
+    });
+  }
+
   function requestBrain(messages) {
-    if (CFG.provider === "gemini") return callGemini(messages);
+    if (CFG.provider === "gemini") {
+      return callGemini(messages).catch(function (err) {
+        if (err && err.status === 404 && !CFG.__gemFix) {
+          return geminiListModels().then(function (names) {
+            var pick = pickGeminiModel(names);
+            if (!pick || pick === CFG.model) throw err;
+            CFG.__gemFix = true;
+            CFG.model = pick;
+            saveCfg();
+            return callGemini(messages);
+          });
+        }
+        throw err;
+      });
+    }
     return callOpenAI(messages);
   }
 
